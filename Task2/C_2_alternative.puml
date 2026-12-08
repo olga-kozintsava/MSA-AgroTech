@@ -1,0 +1,55 @@
+@startuml C4_Container_Variant_2
+!include https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/master/C4_Container.puml
+
+LAYOUT_WITH_LEGEND()
+
+title Контейнерная диаграмма (C4 L2) — Вариант 2: Событийная централизация и сервисы метрик/прогнозов
+
+Person(duty_staff, "Дежурный оператор площадки", "Локальные алерты <= 5 сек, в т.ч. без интернета")
+Person(operator, "Оператор мониторинга", "Животные, корм, вода, запасы через веб/мобайл")
+Person(manager, "Руководитель направления", "Метрики, отчётность, прогноз расходов")
+Person(admin, "Администратор системы", "RBAC, агенты, камеры, оборудование, метрики")
+
+System_Ext(cameras, "IP-камеры (RTSP/ONVIF)", "День/ночь, широкоугольные / «рыбий глаз»")
+System_Ext(farm_hw, "Кормушки, поилки, датчики воды/корма", "Устройства разных производителей")
+System_Ext(ml_artifact, "Модель КЗ партнёров", "Готовая нейросетевая модель")
+System_Ext(idp, "IdP / Auth", "OIDC / OAuth2 / RBAC")
+System_Ext(dwh_erp, "Хранилища / BI / 1С:Agro", "Аналитика, учёт и внешние системы")
+
+System_Boundary(edge_group, "Агент и Edge-контур фермы") {
+    Container(edge_worker, "Edge-рантайм видео и оборудования", "Видеоаналитика в мс, управление кормушками/поилками/фильтрами, офлайн-буфер", "Edge / CV / IoT")
+    Container(edge_broker, "Локальный брокер фермы", "MQTT для устройств и локальные очереди тревог <= 5 сек", "RabbitMQ")
+    Container(agent_sync, "Агент фермы", "Синхронизация с центром (до 10 мин / после сбоя) и приём настроек", "Agent")
+}
+
+System_Boundary(center_group, "Центральная платформа") {
+    Container(core_api, "Сервис API, ролей и конфигурации", "Единая точка для веб/мобайла, RBAC, настроек агентов и оборудования", "REST API")
+    Container(event_bus, "Центральная шина событий", "Приём потоков от агентов и маршрутизация событий", "Kafka / MQ")
+    Container(herd_feed_svc, "Сервис поголовья, кормления и воды", "Учёт поголовья, статусы кормушек/поилок/фильтров и запасов корма", "Domain Service")
+    Container(metrics_svc, "Сервис метрик и прогнозов", "Базовые и пользовательские метрики, прогноз расхода кормов, экспорт", "Metrics & Forecast")
+}
+
+Rel(cameras, edge_worker, "Видеопотоки", "RTSP / ONVIF")
+Rel(ml_artifact, edge_worker, "Модель КЗ", "Артефакт")
+Rel(farm_hw, edge_broker, "Телеметрия и статусы", "MQTT")
+Rel(edge_worker, edge_broker, "События инцидентов и команды управления", "MQTT / AMQP")
+Rel(edge_broker, farm_hw, "Команды кормушкам/поилкам", "MQTT")
+Rel(edge_broker, duty_staff, "Оповещение дежурного <= 5 сек (в т.ч. без сети)", "Локальный алертинг")
+
+BiRel(edge_broker, agent_sync, "Буферизованные данные и конфиги", "Queue")
+Rel(agent_sync, event_bus, "Синхронизация (до 10 мин / после обрыва связи)", "Producer / HTTPS")
+
+Rel(event_bus, herd_feed_svc, "События поголовья, кормов, воды и устройств", "Events")
+Rel(event_bus, metrics_svc, "Сырые события и метрики", "Events")
+Rel(herd_feed_svc, metrics_svc, "Агрегаты по кормлению и запасам", "Internal")
+Rel(metrics_svc, dwh_erp, "Базовые/кастомные метрики и прогнозы", "Kafka / REST / BI")
+
+Rel(operator, core_api, "Мониторинг и управление", "Web / Mobile API")
+Rel(manager, core_api, "Метрики, отчётность и прогнозы", "Web / Mobile API / BI")
+Rel(admin, core_api, "Пользователи, роли, агенты, метрики", "Admin API")
+
+Rel(core_api, herd_feed_svc, "Данные по поголовью, корму и воде", "Internal API")
+Rel(core_api, metrics_svc, "Метрики, кастомные метрики и прогнозы", "Internal API")
+Rel(core_api, idp, "Аутентификация и RBAC", "OIDC / OAuth2")
+
+@enduml
