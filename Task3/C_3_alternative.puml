@@ -1,0 +1,83 @@
+@startuml C4_Component_Variant_2
+!include https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/master/C4_Component.puml
+
+LAYOUT_WITH_LEGEND()
+
+title Диаграмма компонентов (C4 L3) - Вариант 2: Единый блок платформы
+
+Person(duty_staff, "Дежурный оператор площадки", "Получает оповещения об инцидентах, даже в случае отсутствия интернета")
+Person(operator, "Оператор мониторинга", "Контролирует состояние и поведение животных, работу кормушек и поилок, запасы кормов через веб/мобайл")
+Person(manager, "Руководитель направления", "Анализирует метрики, строит отчётность, прогнозирует расходы")
+Person(admin, "Администратор системы", "Управляет пользователями и ролями, настройками фермерских агентов, камер и оборудования")
+
+Container_Ext(cameras, "IP-видеокамеры", "RTSP / ONVIF", "День/ночь, широкоугольные / «рыбий глаз»")
+Container_Ext(actuators_sensors, "Кормушки, поилки и датчики фермы", "MQTT / IoT", "Фильтрация воды, запасы корма, статусы и приводы")
+Container_Ext(ml_partner, "Модель КЗ партнёров", "ML Artifact", "Готовая нейросетевая модель компьютерного зрения")
+Container_Ext(agrotech_sys, "Внешние системы «АгроТех Х»", "API / Kafka / BI", "Потребители базовых и пользовательских метрик")
+Container_Ext(idp, "Провайдер идентичности (IdP)", "OIDC / OAuth2", "Аутентификация и управление ролями (RBAC)")
+
+Container(mq_bus, "Брокер сообщений и очередей", "RabbitMQ", "MQTT для устройств и шина событий между сервисами платформы")
+ContainerDb(platform_db, "Единое хранилище данных", "DB / TimeSeries", "События, телеметрия, метрики, прогнозы и настройки")
+
+Container_Boundary(stream_gw, "Шлюз приёма видео и телеметрии") {
+    Component(rtsp_ingest, "Приёмник видеопотоков", "RTSP / ONVIF", "Приём потоков от камер с краткосрочным буфером при сбоях сети")
+    Component(telemetry_bridge, "Мост телеметрии устройств", "MQTT / Ingest", "Приём данных от датчиков/оборудования и публикация в брокер")
+}
+
+Container_Boundary(cv_service, "Сервис видеоаналитики") {
+    Component(cv_inference, "Инференс модели КЗ", "CV Runtime", "Анализ кадров в реальном времени (инциденты, состояние, пересчёт)")
+    Component(cv_events, "Генератор событий поголовья", "Event Publisher", "Формирование событий драк, задавливания, поведения и подсчёта")
+}
+
+Container_Boundary(device_service, "Сервис управления оборудованием") {
+    Component(eq_control, "Логика кормления, воды и запасов", "Domain Logic", "Управление кормушками/поилками, контроль фильтрации воды и запасов корма")
+    Component(eq_commands, "Диспетчер команд", "Command Handler", "Формирование управляющих команд для устройств")
+}
+
+Container_Boundary(alert_service, "Сервис оповещений") {
+    Component(notifier, "Диспетчер срочных уведомлений", "Alert Engine", "Формирование и отправка тревог дежурному <= 5 сек")
+}
+
+Container_Boundary(metrics_service, "Сервис метрик и прогнозов") {
+    Component(metrics_calc, "Калькулятор базовых и кастомных метрик", "Metrics Engine", "Расчёт базовых метрик и поддержка пользовательских метрик")
+    Component(forecaster, "Прогнозирование расхода кормов", "Forecast Engine", "Расчёт прогнозов расхода кормов и экспорт метрик")
+}
+
+Container_Boundary(api_service, "API-сервис и администрирование") {
+    Component(auth_rbac, "Модуль аутентификации и RBAC", "OIDC / AuthZ", "Проверка токенов через IdP и контроль прав доступа по ролям")
+    Component(admin_api, "API мониторинга, настроек и метрик", "REST API", "Эндпоинты для веб/мобайла, управления агентами, камерами, оборудованием и метриками")
+}
+
+Rel(cameras, rtsp_ingest, "Поток видео", "RTSP / ONVIF")
+Rel(rtsp_ingest, cv_inference, "Видеопотоки / кадры", "Internal Stream")
+Rel(ml_partner, cv_inference, "Готовая модель КЗ", "Артефакт модели")
+Rel(cv_inference, cv_events, "Результаты детекции и подсчёта", "Internal")
+Rel(cv_events, mq_bus, "События инцидентов и поголовья", "AMQP")
+
+Rel(actuators_sensors, mq_bus, "Телеметрия фильтров, кормов и статусов", "MQTT")
+Rel(mq_bus, telemetry_bridge, "Сырые сообщения устройств", "MQTT / AMQP")
+Rel(telemetry_bridge, eq_control, "Телеметрия и остатки корма", "Internal")
+Rel(eq_control, eq_commands, "Решения по кормлению, поилкам и фильтрации", "Internal")
+Rel(eq_commands, mq_bus, "Команды управления", "AMQP")
+Rel(mq_bus, actuators_sensors, "Управляющие сигналы", "MQTT")
+
+Rel(mq_bus, notifier, "Срочные события инцидентов", "AMQP")
+Rel(notifier, duty_staff, "Мгновенные оповещения <= 5 сек", "Срочные уведомления")
+
+Rel(mq_bus, metrics_calc, "Поток событий и телеметрии", "AMQP")
+Rel(metrics_calc, forecaster, "Агрегаты по корму, воде и поголовью", "Internal")
+BiRel(metrics_calc, platform_db, "Чтение и запись метрик и событий", "SQL")
+BiRel(forecaster, platform_db, "Сохранение прогнозов расхода кормов", "SQL")
+BiRel(eq_control, platform_db, "Состояние устройств и запасов", "SQL")
+Rel(forecaster, agrotech_sys, "Базовые и пользовательские метрики", "API / Метрики")
+
+Rel(operator, admin_api, "Мониторинг и управление", "Web / Mobile API")
+Rel(manager, admin_api, "Анализ метрик, отчётность и прогноз расходов", "Web / Mobile API / BI")
+Rel(admin, admin_api, "Пользователи, роли, агенты, камеры и оборудование", "API / Admin UI")
+
+Rel(admin_api, auth_rbac, "Проверка прав и ролей", "Internal")
+Rel(auth_rbac, idp, "Аутентификация и RBAC", "OIDC / OAuth2")
+Rel(admin_api, eq_control, "Команды и настройки оборудования", "Internal API")
+Rel(admin_api, metrics_calc, "Метрики, кастомные метрики и прогнозы", "Internal API")
+
+@enduml

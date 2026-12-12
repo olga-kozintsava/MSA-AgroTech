@@ -1,0 +1,57 @@
+@startuml C4_Code_Variant_2_Alert_Service
+title C4 Code (L4) - Вариант 2: Сервис оповещений (alert_service)
+
+skinparam classAttributeIconSize 0
+skinparam packageStyle rectangle
+
+package "alert_service (Notification Service)" {
+    class UrgentEventListener {
+        -queueName: String
+        +onMessage(rawEvent: String): void
+    }
+
+    class AlertPolicyEvaluator {
+        -slaMaxLatencySec: Int
+        +shouldAlertDutyOperator(event: IncidentEvent): Boolean
+    }
+
+    interface INotificationChannel {
+        +sendUrgent(recipientId: String, alert: DutyAlert): DeliveryStatus
+    }
+
+    class DutyOperatorChannel {
+        -channelEndpoint: String
+        +sendUrgent(recipientId: String, alert: DutyAlert): DeliveryStatus
+    }
+
+    class AlertDispatcher {
+        -policyEvaluator: AlertPolicyEvaluator
+        -channel: INotificationChannel
+        +dispatch(event: IncidentEvent): DeliveryStatus
+    }
+}
+
+class IncidentEvent {
+    +eventId: UUID
+    +siteId: String
+    +incidentType: String
+    +detectedAt: Instant
+}
+
+class DutyAlert {
+    +alertId: UUID
+    +siteId: String
+    +message: String
+    +dispatchedAt: Instant
+    +withinSlaTarget: Boolean
+}
+
+UrgentEventListener --> IncidentEvent : parses
+UrgentEventListener --> AlertDispatcher : forwards
+AlertDispatcher --> AlertPolicyEvaluator : checks SLA/rules
+AlertDispatcher --> DutyAlert : creates
+AlertDispatcher --> INotificationChannel : dispatches
+INotificationChannel <|.. DutyOperatorChannel
+DutyOperatorChannel --> DutyAlert : delivers
+
+@enduml
