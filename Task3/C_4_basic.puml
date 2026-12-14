@@ -1,0 +1,92 @@
+@startuml C4_Code_Variant_1_CV_Edge
+title C4 Code (L4) - Вариант 1: Сервис видеоаналитики (cv_edge)
+
+skinparam classAttributeIconSize 0
+skinparam packageStyle rectangle
+
+package "cv_edge (Edge CV Runtime)" {
+    interface IVideoStreamSource {
+        +connect(sourceUrl: String, profile: CameraProfile): void
+        +readFrame(): Frame
+        +disconnect(): void
+    }
+
+    class RtspOnvifStreamReader {
+        -cameraId: String
+        -lensType: LensType
+        -nightMode: Boolean
+        +connect(sourceUrl: String, profile: CameraProfile): void
+        +readFrame(): Frame
+        +disconnect(): void
+    }
+
+    class FramePreprocessor {
+        -undistortFishEye: Boolean
+        -normalizeLighting: Boolean
+        +preprocess(frame: Frame): Tensor
+    }
+
+    interface IPartnerCvModelRunner {
+        +loadModel(artifactPath: String, version: String): void
+        +infer(input: Tensor): InferenceResult
+    }
+
+    class PartnerModelRunner {
+        -modelVersion: String
+        -runtimeBackend: String
+        +loadModel(artifactPath: String, version: String): void
+        +infer(input: Tensor): InferenceResult
+    }
+
+    class ShadowAndTrackFilter {
+        -minConfidence: Float
+        -trackAssociationWindowMs: Int
+        +filterDetections(raw: InferenceResult): FilteredDetections
+    }
+
+    class IncidentAndCountDetector {
+        -agitationThreshold: Float
+        -crushingRiskWindowSec: Int
+        +evaluate(detections: FilteredDetections, timestamp: Instant): List<FarmEvent>
+    }
+
+    interface IEventPublisher {
+        +publish(topicOrQueue: String, event: FarmEvent): void
+    }
+}
+
+class Frame {
+    +cameraId: String
+    +capturedAt: Instant
+    +width: Int
+    +height: Int
+}
+
+class InferenceResult {
+    +boxes: List<BoundingBox>
+    +trackIds: List<String>
+    +animalStates: List<AnimalState>
+    +headCountEstimate: Int
+}
+
+class FarmEvent {
+    +eventId: UUID
+    +farmId: String
+    +eventType: EventType
+    +severity: Severity
+    +occurredAt: Instant
+    +payload: Map<String, Any>
+}
+
+IVideoStreamSource <|.. RtspOnvifStreamReader
+RtspOnvifStreamReader --> Frame : produces
+RtspOnvifStreamReader --> FramePreprocessor : passes Frame
+FramePreprocessor --> IPartnerCvModelRunner : Tensor
+IPartnerCvModelRunner <|.. PartnerModelRunner
+PartnerModelRunner --> InferenceResult : returns
+InferenceResult --> ShadowAndTrackFilter : input
+ShadowAndTrackFilter --> IncidentAndCountDetector : FilteredDetections
+IncidentAndCountDetector --> FarmEvent : creates
+IncidentAndCountDetector --> IEventPublisher : publishes
+
+@enduml

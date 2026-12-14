@@ -1,0 +1,84 @@
+@startuml C4_Component_Variant_1
+!include https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/master/C4_Component.puml
+
+LAYOUT_WITH_LEGEND()
+
+title Диаграмма компонентов (C4 L3) - Вариант 1: Автономный Edge-узел + Центр
+
+Person(duty_staff, "Дежурный оператор площадки", "Локальные алерты <= 5 сек, в т.ч. без интернета")
+Person(operator, "Оператор мониторинга", "Животные, корм, вода, запасы через веб/мобайл")
+Person(manager, "Руководитель направления", "Метрики, отчётность, прогноз расходов")
+Person(admin, "Администратор системы", "RBAC, агенты, камеры, оборудование, метрики")
+
+System_Ext(cameras, "IP-камеры (RTSP/ONVIF)", "День/ночь, широкоугольные / «рыбий глаз»")
+System_Ext(farm_hw, "Кормушки, поилки, датчики воды/корма", "Устройства разных производителей")
+System_Ext(ml_artifact, "Модель КЗ партнёров", "Готовая нейросетевая модель")
+System_Ext(idp, "IdP / Auth", "OIDC / OAuth2 / RBAC")
+System_Ext(corp_bus, "Шина событий и аналитика", "Kafka / DWH / BI / 1С")
+
+Container(farm_mq, "Локальный брокер и буфер", "RabbitMQ", "MQTT для устройств + локальные очереди/буфер при сбоях связи")
+Container(api_gw, "API-шлюз и IAM / Config", "REST / OIDC", "Единый API, RBAC, управление фермами, агентами, камерами и оборудованием")
+
+Container_Boundary(cv_edge, "Сервис видеоаналитики (Edge)") {
+    Component(stream_reader, "Приёмник видеопотоков", "RTSP / ONVIF", "Чтение кадров с камер (день/ночь, «рыбий глаз»), препроцессинг")
+    Component(model_runner, "Движок инференса модели", "ML Runtime", "Запуск готовой модели партнёров в мс (детекция, трекинг, состояние, пересчёт)")
+    Component(event_detector, "Детектор событий и аномалий", "Rules / Event Gen", "Фиксация драк, беспокойства, задавливания поросят, аномалий и подсчёта")
+}
+
+Container_Boundary(hw_ctrl, "Контроллер оборудования и ресурсов") {
+    Component(mqtt_adapter, "Адаптер устройств фермы", "MQTT / Drivers", "Нормализация телеметрии и команд для кормушек, поилок и фильтров разных вендоров")
+    Component(feed_water_ctrl, "Контроллер кормления, воды и запасов", "Domain Logic", "Управление кормушками/поилками, контроль фильтрации воды и учёт запасов корма")
+}
+
+Container_Boundary(local_alert, "Сервис локальных оповещений") {
+    Component(alert_router, "Маршрутизатор тревог", "Alert Engine", "Приоритизация инцидентов и доставка дежурному <= 5 сек без интернета")
+}
+
+Container_Boundary(farm_agent, "Агент синхронизации фермы") {
+    Component(batch_packer, "Сборщик батчей и буфера", "Batcher", "Формирование пакетов событий/телеметрии (до 10 мин / буфер при обрыве связи)")
+    Component(sync_client, "Клиент синхронизации и обновлений", "HTTPS / gRPC", "Отправка данных в центр, приём конфигов и новых версий модели")
+}
+
+Container_Boundary(sync_ingest, "Сервис приёма синхронизации") {
+    Component(ingest_api, "Приёмник батчей и конфигов", "Ingest API", "Идемпотентный приём данных от агентов, выдача настроек и артефактов моделей")
+}
+
+Container_Boundary(metrics_forecast, "Сервис метрик и прогнозирования") {
+    Component(custom_metrics_engine, "Движок базовых и кастомных метрик", "Metrics Engine", "Расчёт базовых метрик и применение пользовательских метрик")
+    Component(feed_forecaster, "Модуль прогноза расхода кормов", "Forecasting", "Прогнозирование потребления кормов и экспорт метрик")
+}
+
+Rel(cameras, stream_reader, "Видеопотоки", "RTSP / ONVIF")
+Rel(stream_reader, model_runner, "Кадры / батчи кадров", "In-memory")
+Rel(ml_artifact, model_runner, "Готовая модель и веса", "Артефакт / деплой")
+Rel(model_runner, event_detector, "Результаты детекции, трекинга и подсчёта", "Internal")
+Rel(event_detector, farm_mq, "События инцидентов и поголовья", "AMQP")
+
+Rel(farm_hw, farm_mq, "Телеметрия фильтров, кормов и статусов", "MQTT")
+Rel(farm_mq, mqtt_adapter, "Входящие сообщения устройств", "MQTT / AMQP")
+Rel(mqtt_adapter, feed_water_ctrl, "Нормализованная телеметрия", "Internal")
+Rel(feed_water_ctrl, mqtt_adapter, "Команды кормушкам, поилкам и фильтрам", "Internal")
+Rel(mqtt_adapter, farm_mq, "Команды управления", "AMQP")
+Rel(farm_mq, farm_hw, "Управляющие сигналы", "MQTT")
+
+Rel(farm_mq, alert_router, "Срочные события инцидентов", "AMQP")
+Rel(alert_router, duty_staff, "Оповещение <= 5 сек (в т.ч. без интернета)", "Локальный канал")
+
+BiRel(farm_mq, batch_packer, "Буферизованные события и телеметрия", "AMQP")
+Rel(batch_packer, sync_client, "Пакеты данных (до 10 мин / после сбоя)", "Internal")
+BiRel(sync_client, ingest_api, "Синхронизация, конфиги и модели", "HTTPS (REST/gRPC)")
+
+Rel(ingest_api, custom_metrics_engine, "События, подсчёты и телеметрия", "Internal / Events")
+Rel(custom_metrics_engine, feed_forecaster, "Данные по кормлению и запасам", "Internal")
+Rel(feed_forecaster, corp_bus, "Базовые/кастомные метрики, прогнозы и отчётность", "Kafka / REST / BI")
+
+Rel(operator, api_gw, "Мониторинг поголовья, корма, воды и тревог", "Web / Mobile API")
+Rel(manager, api_gw, "Анализ метрик, отчётность и прогноз расходов", "Web / Mobile API / BI")
+Rel(admin, api_gw, "Роли, агенты, камеры, оборудование, метрики", "Admin API")
+
+Rel(api_gw, custom_metrics_engine, "Запрос метрик и настройка кастомных метрик", "Internal API")
+Rel(api_gw, feed_forecaster, "Запрос прогнозов расхода кормов", "Internal API")
+Rel(api_gw, ingest_api, "Конфигурации агентов, камер и устройств", "Internal API")
+Rel(api_gw, idp, "Проверка токенов и ролей", "OIDC / OAuth2")
+
+@enduml
